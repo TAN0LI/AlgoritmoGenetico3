@@ -1,0 +1,458 @@
+﻿@page "/experimento"
+@rendermode InteractiveServer
+@using System.Diagnostics
+@using System.Linq
+@implements IDisposable
+@inject IJSRuntime JS
+
+<h1>Experimento de Algoritmo Genético</h1>
+
+<div class="row">
+    <div class="col-md-6">
+        <button class="btn btn-primary btn-lg mb-3" @onclick="EjecutarExperimento" disabled="@ejecutando">
+            @(ejecutando ? "Ejecutando..." : "Ejecutar Experimento")
+        </button>
+        <div class="progress mb-3" style="height: 30px;">
+            <div class="progress-bar" role="progressbar" style="width: @progreso%;" aria-valuenow="@progreso" aria-valuemin="0" aria-valuemax="100">
+                @progreso%
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-header">
+                Resultados
+            </div>
+            <div class="card-body">
+                <pre class="bg-light p-3" style="height: 500px; overflow-y: auto; font-family: Consolas, monospace;">@resultadoTexto</pre>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card mb-3">
+            <div class="card-header">
+                Evolución del Fitness (Mejor Configuración)
+            </div>
+            <div class="card-body">
+                <canvas id="chartEvolucion" height="300"></canvas>
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-header">
+                Dispersión: Cromosoma vs Fitness
+            </div>
+            <div class="card-body">
+                <canvas id="chartDispersion" height="300"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private bool ejecutando = false;
+    private int progreso = 0;
+    private string resultadoTexto = string.Empty;
+
+    // Datos para gráficas (se envían a JS)
+    private List<double> evolucionFitness = new();
+    private List<(double x, double fitness)> puntosDispersion = new();
+
+    private class Resultado
+    {
+        public double TasaMutacion { get; set; }
+        public int NumEjecuciones { get; set; }
+        public double FinalMejor { get; set; }
+        public double FinalTiempo { get; set; }
+        public double MinTiempo { get; set; }
+        public double MaxTiempo { get; set; }
+        public double StdTiempo { get; set; }
+        public double MinFitness { get; set; }
+        public double MaxFitness { get; set; }
+        public string Binario { get; set; }
+    }
+
+    private List<Resultado> resultadosGlobales = new();
+    private static readonly Random randGlobal = new Random();
+
+    private async Task EjecutarExperimento()
+    {
+        ejecutando = true;
+        progreso = 0;
+        resultadoTexto = "";
+        resultadosGlobales.Clear();
+        evolucionFitness.Clear();
+        puntosDispersion.Clear();
+
+        try
+        {
+            await Task.Run(() => CorrerAlgoritmo());
+        }
+        finally
+        {
+            ejecutando = false;
+        }
+    }
+
+    private void CorrerAlgoritmo()
+    {
+        double[] tasasMutacion = { 0.1, 0.01, 0.001 };
+        int[] repeticionesExperimento = { 10, 100, 1000 };
+        int generacionesFijas = 100;
+        int lotes = 30;
+
+        AgregarLineaResultado($"Resultados del experimento (promedios sobre {lotes} repeticiones de cada lote, {generacionesFijas} generaciones)\n");
+
+        int totalCombinaciones = tasasMutacion.Length * repeticionesExperimento.Length;
+        int combinacionActual = 0;
+
+        foreach (double tasaMut in tasasMutacion)
+        {
+            AgregarLineaResultado($"--- Tasa de mutación: {tasaMut:P1} ---");
+            foreach (int numEjecuciones in repeticionesExperimento)
+            {
+                List<double> tiemposPromLote = new();
+                List<double> mejoresPromLote = new();
+                List<double> cromosomasPromLote = new();
+
+                double sumaPromMejor = 0;
+                double sumaPromTiempo = 0;
+
+                for (int rep = 0; rep < lotes; rep++)
+                {
+                    double sumaMejor = 0;
+                    double sumaX = 0;
+                    double sumaTiempo = 0;
+
+                    for (int ejec = 0; ejec < numEjecuciones; ejec++)
+                    {
+                        int semilla = randGlobal.Next();
+                        Random rand = new(semilla);
+
+                        Stopwatch sw = Stopwatch.StartNew();
+                        var (fitness, x) = EjecutarAlgoritmo(rand, tasaMut, generacionesFijas);
+                        sw.Stop();
+
+                        sumaMejor += fitness;
+                        sumaX += x;
+                        sumaTiempo += sw.ElapsedMilliseconds;
+                    }
+
+                    double promMejor = sumaMejor / numEjecuciones;
+                    double promX = sumaX / numEjecuciones;
+                    double promTiempo = sumaTiempo / numEjecuciones;
+
+                    sumaPromMejor += promMejor;
+                    sumaPromTiempo += promTiempo;
+                    mejoresPromLote.Add(promMejor);
+                    tiemposPromLote.Add(promTiempo);
+                    cromosomasPromLote.Add(promX);
+                }
+
+                double finalMejor = sumaPromMejor / lotes;
+                double finalTiempo = sumaPromTiempo / lotes;
+
+                double minTiempo = tiemposPromLote.Min();
+                double maxTiempo = tiemposPromLote.Max();
+                double stdTiempo = DesviacionEstandar(tiemposPromLote);
+
+                double minFitness = mejoresPromLote.Min();
+                double maxFitness = mejoresPromLote.Max();
+
+                double promedioCromosoma = cromosomasPromLote.Average();
+                int cromosomaEntero = (int)Math.Round(promedioCromosoma);
+                string binario = Convert.ToString(cromosomaEntero, 2).PadLeft(5, '0');
+
+                resultadosGlobales.Add(new Resultado
+                {
+                    TasaMutacion = tasaMut,
+                    NumEjecuciones = numEjecuciones,
+                    FinalMejor = finalMejor,
+                    FinalTiempo = finalTiempo,
+                    MinTiempo = minTiempo,
+                    MaxTiempo = maxTiempo,
+                    StdTiempo = stdTiempo,
+                    MinFitness = minFitness,
+                    MaxFitness = maxFitness,
+                    Binario = binario
+                });
+
+                AgregarLineaResultado($"  Ejecuciones: {numEjecuciones,4} | Mejor promedio: {finalMejor,10:F2} | Tiempo prom. (ms): {finalTiempo,10:F4}");
+                AgregarLineaResultado($"    Rango tiempo (ms): min = {minTiempo:F4}, max = {maxTiempo:F4}");
+                AgregarLineaResultado($"    Rango fitness (ecuación): min = {minFitness:F2}, max = {maxFitness:F2}");
+                AgregarLineaResultado($"    Desv. estándar tiempo (ms): {stdTiempo:F4}");
+                AgregarLineaResultado($"    Cromosoma promedio en binario: {binario}\n");
+
+                combinacionActual++;
+                ActualizarProgreso(combinacionActual * 100 / totalCombinaciones);
+            }
+            AgregarLineaResultado("");
+        }
+
+        if (resultadosGlobales.Any())
+        {
+            var mejor = resultadosGlobales.OrderByDescending(r => r.FinalMejor).First();
+            AgregarLineaResultado("============================================");
+            AgregarLineaResultado("            MEJOR RESULTADO GLOBAL");
+            AgregarLineaResultado("============================================");
+            AgregarLineaResultado($"Tasa de mutación:        {mejor.TasaMutacion:P1}");
+            AgregarLineaResultado($"Ejecuciones por lote:    {mejor.NumEjecuciones}");
+            AgregarLineaResultado($"Promedio de fitness:     {mejor.FinalMejor:F2}");
+            AgregarLineaResultado($"Tiempo promedio (ms):    {mejor.FinalTiempo:F4}");
+            AgregarLineaResultado($"Rango fitness:           min = {mejor.MinFitness:F2}, max = {mejor.MaxFitness:F2}");
+            AgregarLineaResultado($"Desv. estándar tiempo:   {mejor.StdTiempo:F4} ms");
+            AgregarLineaResultado($"Cromosoma promedio (bin): {mejor.Binario}");
+            AgregarLineaResultado("============================================");
+
+            GenerarDatosGraficas(mejor);
+        }
+    }
+
+    private void GenerarDatosGraficas(Resultado mejor)
+    {
+        var rand = new Random(randGlobal.Next());
+        var (fitnessFinal, xFinal, historial) = EjecutarAlgoritmoConHistorial(rand, mejor.TasaMutacion, 100);
+        evolucionFitness.AddRange(historial);
+
+        for (int i = 0; i < 30; i++)
+        {
+            rand = new Random(randGlobal.Next());
+            var (fit, x) = EjecutarAlgoritmo(rand, mejor.TasaMutacion, 100);
+            puntosDispersion.Add((x, fit));
+        }
+
+        // Llamar a JavaScript para dibujar los gráficos
+        InvokeAsync(() => DibujarGraficas());
+    }
+
+    private async Task DibujarGraficas()
+    {
+        // Curva de función objetivo para la gráfica de dispersión
+        var curvaObjetivo = Enumerable.Range(0, 32)
+            .Select(x => new { x = (double)x, y = FuncionObjetivo(x) })
+            .ToList();
+
+        await JS.InvokeVoidAsync("dibujarGraficas", evolucionFitness, puntosDispersion, curvaObjetivo);
+    }
+
+    private void AgregarLineaResultado(string texto)
+    {
+        InvokeAsync(() =>
+        {
+            resultadoTexto += texto + "\n";
+            StateHasChanged();
+        });
+    }
+
+    private void ActualizarProgreso(int valor)
+    {
+        InvokeAsync(() =>
+        {
+            progreso = valor;
+            StateHasChanged();
+        });
+    }
+
+    // ===== ALGORITMO GENÉTICO (mismo de siempre) =====
+    static (int fitness, int x, List<double> historial) EjecutarAlgoritmoConHistorial(Random rand, double mutationRate, int totalGeneraciones)
+    {
+        List<double> historial = new();
+        int mejorGlobal = int.MinValue;
+        int mejorX = 0;
+
+        int[,] matriz = new int[10, 5];
+        double[,] matriz2 = new double[10, 2];
+        double[] aptos4 = new double[4];
+        double[] menosAptos2 = new double[2];
+        double[,] parejas123 = new double[3, 2];
+        int[,] hijos = new int[6, 5];
+        int[,] nuevaPoblacion = new int[10, 5];
+        int[,] nuevaPoblacion2 = new int[10, 2];
+
+        for (int i = 0; i < 10; i++)
+        {
+            double x = 0;
+            for (int j = 0; j < 5; j++)
+            {
+                matriz[i, j] = rand.Next(2);
+                x += matriz[i, j] * Math.Pow(2, 4 - j);
+            }
+            matriz2[i, 0] = i;
+            matriz2[i, 1] = FuncionObjetivo(x);
+        }
+
+        OrdenarDescendente(matriz2);
+
+        int fitnessInicial = (int)matriz2[0, 1];
+        if (fitnessInicial > mejorGlobal)
+        {
+            mejorGlobal = fitnessInicial;
+            mejorX = CalcularX(matriz, (int)matriz2[0, 0]);
+        }
+        historial.Add(mejorGlobal);
+
+        for (int gen = 0; gen < totalGeneraciones; gen++)
+        {
+            double numRandom = rand.Next(5);
+            int k = 0;
+            for (int i = 0; i < 5; i++)
+                if (i != numRandom)
+                    aptos4[k++] = matriz2[i, 0];
+
+            int menosApto1, menosApto2;
+            do
+            {
+                menosApto1 = rand.Next(5, 10);
+                menosApto2 = rand.Next(5, 10);
+            } while (menosApto1 == menosApto2);
+
+            menosAptos2[0] = matriz2[menosApto1, 0];
+            menosAptos2[1] = matriz2[menosApto2, 0];
+
+            double excepcion1 = -1, excepcion2 = -1;
+            for (int i = 0; i < 3; i++)
+            {
+                int p1, p2;
+                if (i < 2)
+                {
+                    p1 = rand.Next(2);
+                    parejas123[i, 0] = menosAptos2[p1];
+                    excepcion1 = p1;
+                }
+                else
+                {
+                    do { p1 = rand.Next(2); } while (p1 == excepcion1);
+                    parejas123[i, 0] = menosAptos2[p1];
+                }
+
+                do { p2 = rand.Next(4); } while (p2 == excepcion2);
+                parejas123[i, 1] = aptos4[p2];
+                excepcion2 = p2;
+            }
+
+            for (int i = 0; i < 3; i++)
+            {
+                int padre1 = (int)parejas123[i, 0];
+                int padre2 = (int)parejas123[i, 1];
+
+                for (int i3 = 0; i3 < 2; i3++)
+                {
+                    int indiceHijo = i * 2 + i3;
+                    for (int j = 0; j < 5; j++)
+                    {
+                        int c1 = matriz[padre1, j];
+                        int c2 = matriz[padre2, j];
+
+                        if (c1 == 1 && c2 == 1 && rand.NextDouble() < mutationRate)
+                            hijos[indiceHijo, j] = 0;
+                        else
+                            hijos[indiceHijo, j] = rand.Next(2) == 0 ? c1 : c2;
+                    }
+                }
+            }
+
+            for (int i = 0; i < 10; i++)
+            {
+                for (int j = 0; j < 5; j++)
+                {
+                    if (i < 4)
+                        nuevaPoblacion[i, j] = matriz[(int)aptos4[i], j];
+                    else
+                        nuevaPoblacion[i, j] = hijos[i - 4, j];
+                }
+            }
+
+            for (int i = 0; i < 10; i++)
+            {
+                double x2 = 0;
+                for (int j = 0; j < 5; j++)
+                    x2 += nuevaPoblacion[i, j] * Math.Pow(2, 4 - j);
+
+                nuevaPoblacion2[i, 0] = i;
+                nuevaPoblacion2[i, 1] = (int)FuncionObjetivo(x2);
+            }
+
+            OrdenarDescendente(nuevaPoblacion2);
+
+            int mejorGeneracion = (int)nuevaPoblacion2[0, 1];
+            if (mejorGeneracion > mejorGlobal)
+            {
+                mejorGlobal = mejorGeneracion;
+                mejorX = CalcularX(nuevaPoblacion, (int)nuevaPoblacion2[0, 0]);
+            }
+            historial.Add(mejorGlobal);
+
+            for (int i = 0; i < 10; i++)
+            {
+                matriz2[i, 0] = i;
+                matriz2[i, 1] = nuevaPoblacion2[i, 1];
+                for (int j = 0; j < 5; j++)
+                    matriz[i, j] = nuevaPoblacion[(int)nuevaPoblacion2[i, 0], j];
+            }
+        }
+
+        return (mejorGlobal, mejorX, historial);
+    }
+
+    static (int fitness, int x) EjecutarAlgoritmo(Random rand, double mutationRate, int totalGeneraciones)
+    {
+        var (fitness, x, _) = EjecutarAlgoritmoConHistorial(rand, mutationRate, totalGeneraciones);
+        return (fitness, x);
+    }
+
+    static int CalcularX(int[,] poblacion, int indice)
+    {
+        double x = 0;
+        for (int j = 0; j < 5; j++)
+            x += poblacion[indice, j] * Math.Pow(2, 4 - j);
+        return (int)x;
+    }
+
+    static double FuncionObjetivo(double y)
+    {
+        if (y < 0 || y > 31)
+            throw new ArgumentOutOfRangeException("y", "y debe estar en [0,31]");
+        return y * (1800000 + y * (-345000 + y * (28000 + y * (-975 + 12 * y))));
+    }
+
+    static double DesviacionEstandar(List<double> valores)
+    {
+        if (valores.Count <= 1) return 0;
+        double avg = valores.Average();
+        double sumCuadrados = valores.Sum(v => (v - avg) * (v - avg));
+        return Math.Sqrt(sumCuadrados / (valores.Count - 1));
+    }
+
+    static void OrdenarDescendente(double[,] arr)
+    {
+        int filas = arr.GetLength(0);
+        for (int i = 0; i < filas; i++)
+            for (int j = 0; j < filas - 1 - i; j++)
+                if (arr[j, 1] < arr[j + 1, 1])
+                {
+                    double temp0 = arr[j, 0];
+                    double temp1 = arr[j, 1];
+                    arr[j, 0] = arr[j + 1, 0];
+                    arr[j, 1] = arr[j + 1, 1];
+                    arr[j + 1, 0] = temp0;
+                    arr[j + 1, 1] = temp1;
+                }
+    }
+
+    static void OrdenarDescendente(int[,] arr)
+    {
+        int filas = arr.GetLength(0);
+        for (int i = 0; i < filas; i++)
+            for (int j = 0; j < filas - 1 - i; j++)
+                if (arr[j, 1] < arr[j + 1, 1])
+                {
+                    int temp0 = arr[j, 0];
+                    int temp1 = arr[j, 1];
+                    arr[j, 0] = arr[j + 1, 0];
+                    arr[j, 1] = arr[j + 1, 1];
+                    arr[j + 1, 0] = temp0;
+                    arr[j + 1, 1] = temp1;
+                }
+    }
+
+    public void Dispose() { }
+}
+
+

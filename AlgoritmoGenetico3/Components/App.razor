@@ -1,0 +1,84 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <ResourcePreloader />
+    <link rel="stylesheet" href="@Assets["lib/bootstrap/dist/css/bootstrap.min.css"]" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <link rel="stylesheet" href="@Assets["AlgoritmoGenetico3.styles.css"]" />
+    <ImportMap />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <HeadOutlet />
+</head>
+
+<body>
+    <Routes />
+    <ReconnectModal />
+    <script src="_framework/blazor.web.js"></script>
+
+    <!-- Chart.js y tu script -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
+    <script>
+        let chartEvolucion, chartDispersion;
+
+        window.dibujarGraficas = function(evolucionFitness, puntosDispersion, curvaObjetivo) {
+        if (chartEvolucion) chartEvolucion.destroy();
+        if (chartDispersion) chartDispersion.destroy();
+
+        const ctx1 = document.getElementById('chartEvolucion').getContext('2d');
+        chartEvolucion = new Chart(ctx1, {
+        type: 'line',
+        data: {
+        labels: evolucionFitness.map((_, i) => i + 1),
+        datasets: [{
+        label: 'Mejor Fitness',
+        data: evolucionFitness,
+        borderColor: 'blue',
+        backgroundColor: 'rgba(54, 162, 235, 0.2)',
+        pointRadius: 1
+        }]
+        },
+        options: {
+        responsive: true,
+        scales: {
+        x: { title: { display: true, text: 'Generación' } },
+        y: { title: { display: true, text: 'Fitness' } }
+        }
+        }
+        });
+
+        const ctx2 = document.getElementById('chartDispersion').getContext('2d');
+        chartDispersion = new Chart(ctx2, {
+        type: 'scatter',
+        data: {
+        datasets: [{
+        label: 'Resultados (30 corridas)',
+        data: puntosDispersion,
+        backgroundColor: 'red',
+        pointRadius: 4
+        }, {
+        label: 'Función Objetivo',
+        data: curvaObjetivo,
+        borderColor: 'green',
+        borderDash: [5, 5],
+        showLine: true,
+        pointRadius: 0,
+        fill: false
+        }]
+        },
+        options: {
+        responsive: true,
+        scales: {
+        x: { title: { display: true, text: 'Cromosoma (X decimal)' }, min: 0, max: 31 },
+        y: { title: { display: true, text: 'Fitness' } }
+        }
+        }
+        });
+        };
+    </script>
+</body>
+
+</html>
